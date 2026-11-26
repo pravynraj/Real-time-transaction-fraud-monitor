@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fraud Monitor</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0b1020; --panel:#121a2d; --line:#24304a; --muted:#93a1bb; --text:#edf3ff; --teal:#42dbc2; --red:#ff667d; --amber:#f4bd55; --blue:#80a9ff; }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 Inter, ui-sans-serif, system-ui, sans-serif }
+    main { max-width:1440px; margin:auto; padding:28px 30px 48px }
+    header { display:flex; justify-content:space-between; align-items:center; gap:20px; margin-bottom:24px }
+    h1 { margin:0; font-size:25px; letter-spacing:-.5px }
+    h2 { font-size:15px; margin:0 0 16px }
+    p { color:var(--muted); margin:4px 0 0 }
+    .eyebrow { color:var(--teal); font-weight:700; font-size:11px; letter-spacing:1.6px; margin-bottom:5px }
+    .controls,.panel,.metric { background:var(--panel); border:1px solid var(--line); border-radius:12px }
+    .controls { display:flex; flex-wrap:wrap; align-items:end; gap:12px; padding:14px; margin-bottom:18px }
+    label { color:var(--muted); display:grid; gap:5px; font-size:12px }
+    select,input,button { font:inherit; border-radius:7px; border:1px solid var(--line); padding:9px 11px; color:var(--text); background:#0d1426 }
+    button { cursor:pointer; font-weight:650; background:#1b2940 }
+    button.primary { color:#08131c; background:var(--teal); border-color:var(--teal) }
+    button:disabled { opacity:.45; cursor:not-allowed }
+    .state { margin-left:auto; color:var(--muted); font-weight:650 }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:7px }
+    .state[data-status="running"] .dot { background:var(--teal); box-shadow:0 0 9px var(--teal) }
+    .state[data-status="paused"] .dot { background:var(--amber) }
+    .state[data-status="error"] .dot { background:var(--red) }
+    .error { display:none; color:var(--red); flex-basis:100% }
+    .metrics { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:18px }
+    .metric { padding:17px 18px }
+    .metric span { display:block; color:var(--muted); font-size:12px }
+    .metric strong { display:block; font-size:25px; margin-top:5px; letter-spacing:-.5px }
+    .metric .accent { color:var(--teal) }.metric .danger { color:var(--red) }
+    .grid { display:grid; grid-template-columns:1.4fr 1fr; gap:14px; margin-bottom:14px }
+    .panel { padding:18px; min-width:0 }
+    .table-wrap { overflow:auto; max-height:430px }
+    table { border-collapse:collapse; width:100%; min-width:650px; text-align:left }
+    th { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.6px; position:sticky; top:0; background:var(--panel) }
+    td,th { padding:10px 9px; border-bottom:1px solid var(--line) }
+    td { font-size:12px }
+    .badge { display:inline-block; border-radius:20px; padding:2px 8px; background:#203044; color:var(--muted); white-space:nowrap }
+    .badge.fraud { background:#482238; color:#ff9caf }.badge.clean { background:#153b3a; color:#69e3cb }
+    .rules { display:grid; gap:10px }
+    .rule { display:grid; grid-template-columns:1fr auto; gap:5px; font-size:12px }
+    .rule small { color:var(--muted) }
+    .bar { grid-column:1/-1; height:5px; background:#222d43; border-radius:5px; overflow:hidden }
+    .bar i { display:block; width:0; height:100%; background:var(--teal) }
+    .map { width:100%; height:230px; background:#0e1728; border-radius:9px }
+    .map circle { opacity:.8 }
+    .note { color:var(--muted); font-size:11px; margin-top:12px }
+    @media(max-width:850px) { main{padding:20px 14px} header{align-items:flex-start;flex-direction:column} .grid{grid-template-columns:1fr} .metrics{grid-template-columns:repeat(2,1fr)} .state{margin-left:0} }
+    @media(max-width:450px) { .metrics{grid-template-columns:1fr 1fr;gap:8px} .metric{padding:13px}.metric strong{font-size:21px} }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div><div class="eyebrow">TRANSACTION INTELLIGENCE</div><h1>Real-Time Fraud Monitor</h1><p>Historical Kaggle transactions, replayed as a live feed</p></div>
+    <div id="state" class="state" data-status="idle"><span class="dot"></span><span id="statusText">Connecting…</span></div>
+  </header>
+  <section class="controls" aria-label="Replay controls">
+    <label>Dataset<select id="dataset"><option value="train">fraudTrain.csv</option><option value="test">fraudTest.csv</option></select></label>
+    <label>Transactions (blank = all)<input id="limit" type="number" min="1" max="1000000" value="1000"></label>
+    <label>Speed / second<input id="rate" type="number" min="1" max="1000" value="25"></label>
+    <button id="start" class="primary">Start replay</button><button id="pause" disabled>Pause</button><button id="resume" disabled>Resume</button><button id="stop" disabled>Stop</button>
+    <div id="error" class="error" role="alert"></div>
+  </section>
+  <section class="metrics">
+    <div class="metric"><span>Transactions processed</span><strong id="processed">0</strong></div>
+    <div class="metric"><span>Ground-truth fraud</span><strong id="fraud" class="danger">0</strong></div>
+    <div class="metric"><span>Fraud rate</span><strong id="fraudRate">0%</strong></div>
+    <div class="metric"><span>Overall precision / recall</span><strong id="pr" class="accent">0% / 0%</strong></div>
+  </section>
+  <section class="grid">
+    <div class="panel"><h2>Live transactions</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Merchant</th><th>Amount</th><th>Card</th><th>Detection</th></tr></thead><tbody id="transactions"></tbody></table></div></div>
+    <div class="panel"><h2>Rule-wise performance</h2><div id="rules" class="rules"></div><p class="note">Precision and recall compare each heuristic to the CSV's is_fraud ground-truth label. Rule thresholds are illustrative, not a production model.</p></div>
+  </section>
+  <section class="grid">
+    <div class="panel"><h2>Transaction locations</h2><svg id="map" class="map" viewBox="0 0 600 260" role="img" aria-label="Recent transaction locations"></svg><p class="note">Approximate US transaction and merchant coordinates from the dataset. Red indicates labeled fraud.</p></div>
+    <div class="panel"><h2>Evaluation summary</h2><div id="confusion" class="rules"></div><p class="note">The replay uses transparent threshold rules (amount, local hour, merchant distance, and card velocity). Results are not a trained classifier.</p></div>
+  </section>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const number = value => Number(value || 0).toLocaleString();
+  const labels = { high_amount:"High amount ≥ $1,000", unusual_hour:"Unusual hour (11 PM–5 AM)", distant_location:"Distant merchant ≥ 150 km", rapid_repeat:"Repeat card use ≤ 10 min" };
+  let latest = null;
+  let socket;
+
+  function setButtons(status) {
+    $("start").disabled = ["running","paused"].includes(status);
+    $("pause").disabled = status !== "running";
+    $("resume").disabled = status !== "paused";
+    $("stop").disabled = !["running","paused"].includes(status);
+  }
+  function renderRule(name, result) {
+    const pct = Math.round((result.recall || 0) * 100);
+    return `<div class="rule"><span>${labels[name]}</span><small>P ${(result.precision*100).toFixed(1)}% · R ${pct}% · F1 ${(result.f1*100).toFixed(1)}%</small><div class="bar"><i style="width:${pct}%"></i></div></div>`;
+  }
+  function renderMap(transactions) {
+    const svg = $("map");
+    svg.replaceChildren();
+    const bounds = { minLat:24, maxLat:50, minLon:-126, maxLon:-66 };
+    for (const t of transactions.slice(0,200)) {
+      if (t.latitude < bounds.minLat || t.latitude > bounds.maxLat || t.longitude < bounds.minLon || t.longitude > bounds.maxLon) continue;
+      const circle = document.createElementNS("http://www.w3.org/2000/svg","circle");
+      circle.setAttribute("cx", String((t.longitude-bounds.minLon)/(bounds.maxLon-bounds.minLon)*560+20));
+      circle.setAttribute("cy", String(20+(bounds.maxLat-t.latitude)/(bounds.maxLat-bounds.minLat)*220));
+      circle.setAttribute("r", t.actual_fraud ? "4.5" : "2.5");
+      circle.setAttribute("fill", t.actual_fraud ? "#ff667d" : "#42dbc2");
+      circle.setAttribute("title", `${t.merchant} · $${t.amount.toFixed(2)}`);
+      svg.append(circle);
+    }
+  }
+  function render(data) {
+    if (!data) return;
+    latest = data;
+    $("state").dataset.status = data.status;
+    $("statusText").textContent = data.status[0].toUpperCase()+data.status.slice(1)+(data.dataset ? ` · ${data.dataset}` : "");
+    $("processed").textContent = number(data.processed);
+    $("fraud").textContent = number(data.fraud_count);
+    $("fraudRate").textContent = `${(data.fraud_rate*100).toFixed(2)}%`;
+    $("pr").textContent = `${(data.overall.precision*100).toFixed(1)}% / ${(data.overall.recall*100).toFixed(1)}%`;
+    $("rules").innerHTML = Object.entries(data.rules).map(([name,value])=>renderRule(name,value)).join("");
+    $("confusion").innerHTML = `<div class="rule"><span>True positives</span><strong>${number(data.overall.tp)}</strong></div><div class="rule"><span>False positives</span><strong>${number(data.overall.fp)}</strong></div><div class="rule"><span>False negatives</span><strong>${number(data.overall.fn)}</strong></div><div class="rule"><span>True negatives</span><strong>${number(data.overall.tn)}</strong></div>`;
+    if (data.transactions) {
+      $("transactions").innerHTML = data.transactions.slice(0,100).map(t=>`<tr><td>${t.timestamp}</td><td>${t.merchant}</td><td>$${t.amount.toFixed(2)}</td><td>•••• ${t.card_last4}</td><td><span class="badge ${t.actual_fraud ? "fraud" : "clean"}">${t.detected ? "Flagged" : "Clear"}${t.actual_fraud ? " · Fraud" : ""}</span></td></tr>`).join("");
+      renderMap(data.transactions);
+    }
+    $("error").style.display = data.error ? "block" : "none";
+    $("error").textContent = data.error || "";
+    setButtons(data.status);
+  }
+  async function action(path, body) {
+    const response = await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:body ? JSON.stringify(body) : undefined});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Request failed");
+    render(result);
+  }
+  $("start").onclick = async () => {
+    const rawLimit = $("limit").value.trim();
+    try { $("error").style.display="none"; await action("/api/replay/start",{dataset:$("dataset").value,limit:rawLimit ? Number(rawLimit) : null,rate:Number($("rate").value)}); }
+    catch(error) { $("error").textContent=error.message; $("error").style.display="block"; }
+  };
+  $("pause").onclick = () => action("/api/replay/pause").catch(showError);
+  $("resume").onclick = () => action("/api/replay/resume").catch(showError);
+  $("stop").onclick = () => action("/api/replay/stop").catch(showError);
+  function showError(error) { $("error").textContent=error.message; $("error").style.display="block"; }
+  async function connect() {
+    try {
+      const response = await fetch("/api/dashboard");
+      render(await response.json());
+      const availability = await (await fetch("/api/datasets")).json();
+      for (const dataset of availability.datasets) {
+        const option = [...$("dataset").options].find(item=>item.value===dataset.id);
+        if (option) { option.disabled=!dataset.available; if (!dataset.available) option.textContent+= " (missing)"; }
+      }
+    } catch(error) { showError(error); }
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    socket = new WebSocket(`${protocol}//${location.host}/ws`);
+    socket.onmessage = event => {
+      const message = JSON.parse(event.data);
+      if (message.data) render({...latest,...message.data,transactions:latest?.transactions || []});
+      if (message.transaction) {
+        const items = latest?.transactions || [];
+        render({...latest,...message.data,transactions:[message.transaction,...items].slice(0,500)});
+      }
+    };
+  }
+  connect();
+</script>
+</body>
+</html>
